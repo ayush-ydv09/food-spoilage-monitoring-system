@@ -54,6 +54,9 @@ The MQ module requires a suitable regulated supply. **Do not connect a 5 V analo
 
 ## Dashboard setup
 
+**[Open the Live Food Spoilage Dashboard](https://food-spoilage-monitoring-dashboard-capybara23.vercel.app)**
+
+
 **[Open the Food Spoilage Monitoring Dashboard (HTML)](dashboard/index.html)**
 
 The link above opens the dashboard file stored in this repository. To run it locally, download `dashboard/index.html` and open it in a modern browser. It connects to the public HiveMQ WebSocket endpoint and subscribes to the configured topics. For a reliable browser connection, serve the file from localhost or an HTTPS static host.
