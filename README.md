@@ -9,18 +9,18 @@ An ESP32-based experimental monitoring prototype that streams temperature, relat
 ```text
 DHT22 ─────┐
            ├── ESP32 ── Wi-Fi ── MQTT broker ── Web dashboard
-MQ-135 ────┘      │
-                  └── SSD1306 OLED
+MQ-135 ────┘
+                  └── Optional SSD1306 OLED
 ```
 
-The ESP32 samples the sensors, updates the OLED and publishes JSON telemetry. The browser dashboard subscribes to the device's telemetry and status topics.
+The ESP32 samples the sensors and publishes JSON telemetry. The browser dashboard subscribes to the device's telemetry and status topics. The OLED is an optional local display; live monitoring does not depend on it.
 
 ## Hardware
 
 - ESP32 development board (ESP32-WROOM)
 - DHT22 temperature and humidity sensor
 - MQ-135 gas sensor module
-- 0.96-inch SSD1306 I²C OLED (128 × 64, address `0x3C`)
+- Optional 0.96-inch SSD1306 I²C OLED (128 × 64, nominal address `0x3C`)
 - Breadboard, jumper wires and suitable power supply
 
 ## Pin mapping
@@ -29,18 +29,19 @@ The ESP32 samples the sensors, updates the OLED and publishes JSON telemetry. Th
 |---|---|
 | DHT22 DATA | GPIO 4 |
 | MQ-135 AO | GPIO 35 through a suitable voltage divider |
-| OLED SDA | GPIO 18 |
-| OLED SCL | GPIO 19 |
-| OLED address | `0x3C` |
+| OLED SDA | GPIO 18 (optional) |
+| OLED SCL | GPIO 19 (optional) |
+| OLED address | `0x3C` (optional) |
 
-The MQ module is powered from the board's 5 V/VIN supply in this build. **Do not connect a 5 V analogue output directly to an ESP32 ADC pin.** Verify the module's output range and use a correctly calculated divider so the ESP32 input remains within its permitted voltage.
+The MQ module requires a suitable regulated supply. **Do not connect a 5 V analogue output directly to an ESP32 ADC pin.** Verify the module's output range and use a correctly calculated divider so the ESP32 input remains within its permitted voltage.
 
 ## Repository layout
 
-- `firmware/food_spoilage_mqtt/` — ESP32 firmware for sensor acquisition, OLED output and MQTT publishing.
+- `firmware/food_spoilage_mqtt/` — ESP32 firmware for sensor acquisition, optional OLED output and MQTT publishing.
 - `dashboard/` — browser dashboard for live MQTT telemetry.
 - `docs/hardware-connections.md` — wiring and electrical notes.
 - `docs/testing.md` — bring-up and characterization checklist.
+- `docs/phase-1-bringup-log.md` — latest hardware bring-up observations and current Phase 1 status.
 
 ## Firmware setup
 
@@ -79,6 +80,7 @@ The MQ-135 value is an **ADC reading**, not a calibrated gas concentration (ppm)
 
 - Measures environmental conditions and a gas-sensor response.
 - Sends telemetry over Wi-Fi/MQTT and displays it in a browser.
+- The OLED is optional and is not required for online telemetry.
 - Does not currently establish a scientifically validated food-spoilage classifier.
 - No food should be declared safe or unsafe based on this prototype.
 
