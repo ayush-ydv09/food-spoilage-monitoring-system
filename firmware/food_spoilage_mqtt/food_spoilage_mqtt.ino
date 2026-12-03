@@ -998,3 +998,333 @@ void buildStateDetail(MonitoringState st) {
     snprintf(stateDetail, n, "REWARM %lu MIN LEFT", (unsigned long)((left + 59) / 60));
     return;
   }
+  if (st == STATE_WAITING_BASELINE_START) {
+    snprintf(stateDetail, n, "SEND BASELINE_START");
+    return;
+  }
+  if (st == STATE_BASELINE_COLLECTION) {
+    if (baselineRun.settleSec < BASELINE_SETTLE_SEC) {
+      uint32_t left = BASELINE_SETTLE_SEC - baselineRun.settleSec;
+      snprintf(stateDetail, n, "SETTLE %lu MIN LEFT", (unsigned long)((left + 59) / 60));
+    } else {
+      snprintf(stateDetail, n, "BASE %lu/%lum n=%lu",
+               (unsigned long)(baselineRun.creditSec / 60), (unsigned long)(ps.baselineTargetSec / 60),
+               (unsigned long)baselineRun.n);
+    }
+    return;
+  }
+  if (!timeIsValid())          { snprintf(stateDetail, n, "NO TIME SYNC"); return; }
+  if (ps.anchorEpoch == 0)     { snprintf(stateDetail, n, "ANCHORING TIME"); return; }
+  switch (ps.lastDayResult) {
+    case DAY_WITHIN:     snprintf(stateDetail, n, "LAST DAY WITHIN TOL"); break;
+    case DAY_DEVIATED:   snprintf(stateDetail, n, "DEV DAYS %lu/%lu",
+                                  (unsigned long)ps.consecutiveDeviation,
+                                  (unsigned long)CONSECUTIVE_DAYS_REQUIRED); break;
+    case DAY_INCOMPLETE: snprintf(stateDetail, n, "LAST DAY INCOMPLETE"); break;
+    default:             snprintf(stateDetail, n, "WAIT 1ST FULL DAY"); break;
+  }
+}
+
+// ============================================================================
+// 22. TELEMETRY (original fields preserved + new fields)
+// ============================================================================
+void jwPrintf(JsonWriter& w, const char* fmt, ...) {
+  if (w.overflow) return;
+  va_list args;
+  va_start(args, fmt);
+  int written = vsnprintf(w.buf + w.len, w.cap - w.len, fmt, args);
+  va_end(args);
+  if (written < 0 || (size_t)written >= (w.cap - w.len)) { w.overflow = true; return; }
+  w.len += (size_t)written;
+}
+void jwKey(JsonWriter& w, const char* key) { jwPrintf(w, "%s\"%s\":", w.first ? "" : ",", key); w.first = false; }
+void jwString(JsonWriter& w, const char* key, const char* v) { jwKey(w, key); jwPrintf(w, "\"%s\"", v); }
+void jwBool(JsonWriter& w, const char* key, bool v) { jwKey(w, key); jwPrintf(w, "%s", v ? "true" : "false"); }
+void jwInt(JsonWriter& w, const char* key, long v) { jwKey(w, key); jwPrintf(w, "%ld", v); }
+void jwIntOrNull(JsonWriter& w, const char* key, long v, bool valid) {
+  jwKey(w, key);
+  if (valid) jwPrintf(w, "%ld", v); else jwPrintf(w, "null");
+}
+void jwFloat(JsonWriter& w, const char* key, float v, int decimals) {
+  jwKey(w, key);
+  if (isnan(v) || isinf(v)) jwPrintf(w, "null"); else jwPrintf(w, "%.*f", decimals, (double)v);
+}
+
+void publishTelemetry(MonitoringState state) {
+  if (!mqttClient.connected()) {
+    Serial.println("MQTT unavailable. Publish skipped (daily data is kept in NVS).");
+    return;
+  }
+
+  bool refReady = (ps.phase == PHASE_MONITORING);
+  bool synced = timeIsValid();
+  bool mqAvailable = MQ135_ENABLED && mq135SampleValid;
+  float dayCoverage = (ps.accDayIndex >= 0) ? 100.0f * (float)ps.accCreditSec / (float)ps.daySec : NAN;
+  float dayMeanSoFar = (ps.accCount > 0) ? (float)((double)ps.accSum / (double)ps.accCount) : NAN;
+  float sinceRefDev = (refReady && mq135SampleValid) ? ((float)mq135Filtered - ps.refMean) : NAN;
+
+  JsonWriter w = { jsonPayload, sizeof(jsonPayload), 0, false, true };
+  jwPrintf(w, "{");
+
+  // ---- ORIGINAL FIELDS (dashboard compatible, same meaning) ----
+  jwString(w, "device_id", DEVICE_ID);
+  jwFloat(w, "temperature", temperatureValid ? temperatureFiltered : NAN, 2);
+  jwFloat(w, "humidity", humidityValid ? humidityFiltered : NAN, 2);
+  jwIntOrNull(w, "mq135_raw", mq135Filtered, mq135SampleValid && MQ135_ENABLED);
+  jwInt(w, "rssi", (long)WiFi.RSSI());
+  jwString(w, "status", "online");
+  jwFloat(w, "temperature_raw", temperatureValid ? temperatureRaw : NAN, 2);
+  jwFloat(w, "humidity_raw", humidityValid ? humidityRaw : NAN, 2);
+  jwFloat(w, "temperature_baseline", baselineReady ? temperatureBaseline : NAN, 2);
+  jwFloat(w, "humidity_baseline", baselineReady ? humidityBaseline : NAN, 2);
+  jwFloat(w, "temperature_deviation", (baselineReady && temperatureValid) ? temperatureFiltered - temperatureBaseline : NAN, 2);
+  jwFloat(w, "humidity_deviation", (baselineReady && humidityValid) ? humidityFiltered - humidityBaseline : NAN, 2);
+  jwBool(w, "baseline_ready", baselineReady);        // original meaning: T/H baseline
+  jwBool(w, "mq135_available", mqAvailable);
+
+  // ---- NEW FIELDS ----
+  jwString(w, "fw", FIRMWARE_VERSION);
+  jwInt(w, "uptime_s", (long)uptimeSec());
+  jwBool(w, "time_synced", synced);
+  jwString(w, "monitoring_state", stateName(state));
+  jwString(w, "state_detail", stateDetail);
+  jwBool(w, "possible_quality_change", qualityChangeFlag());
+  jwString(w, "mq135_unit", "adc_counts_uncalibrated");
+  jwIntOrNull(w, "mq135_last_median", mq135LastMedian, mq135LastMedian >= 0);
+  jwBool(w, "mq135_ref_ready", refReady);
+  jwFloat(w, "mq135_ref_mean", refReady ? ps.refMean : NAN, 2);
+  jwFloat(w, "mq135_ref_std", refReady ? ps.refStd : NAN, 2);
+  jwFloat(w, "mq135_ref_tolerance", refReady ? ps.refTolerance : NAN, 2);
+  jwFloat(w, "mq135_dev_from_ref", sinceRefDev, 2);
+  jwInt(w, "conditioning_done_s", (long)ps.conditioningDoneSec);
+  jwInt(w, "conditioning_target_s", (long)ps.conditioningTargetSec);
+  jwInt(w, "baseline_collected_s", (long)baselineRun.creditSec);
+  jwInt(w, "baseline_target_s", (long)ps.baselineTargetSec);
+  jwIntOrNull(w, "day_index", (long)ps.accDayIndex, refReady && ps.accDayIndex >= 0);
+  jwFloat(w, "day_coverage_pct", dayCoverage, 1);
+  jwFloat(w, "day_mean_so_far", dayMeanSoFar, 2);
+  jwString(w, "last_day_result", dayResultName(ps.lastDayResult));
+  jwFloat(w, "last_day_mean", ps.lastDailyMean, 2);
+  jwFloat(w, "last_day_deviation", ps.lastDailyDeviation, 2);
+  jwFloat(w, "last_day_coverage_pct", isnan(ps.lastDailyCoverage) ? NAN : ps.lastDailyCoverage * 100.0f, 1);
+  jwInt(w, "consecutive_deviation_days", (long)ps.consecutiveDeviation);
+  jwBool(w, "nvs_ok", nvsOk);
+
+  // Dashboard compatibility aliases. Keep the canonical firmware fields above
+  // as well, so older/newer dashboard builds can both consume this payload.
+  jwString(w, "monitor_state", stateName(state));
+  uint32_t remainingWarmup = 0;
+  if (ps.phase == PHASE_CONDITIONING && ps.conditioningDoneSec < ps.conditioningTargetSec) {
+    remainingWarmup = ps.conditioningTargetSec - ps.conditioningDoneSec;
+  } else if (isPostBootWarmup()) {
+    remainingWarmup = postBootWarmupSec() - uptimeSec();
+  }
+  jwInt(w, "preheat_remaining_s", (long)remainingWarmup);
+  jwFloat(w, "mq135_tolerance", refReady ? ps.refTolerance : NAN, 2);
+  jwInt(w, "last_day", ps.lastEvaluatedDay >= 0 ? (long)ps.lastEvaluatedDay + 1 : 0);
+  jwBool(w, "last_day_complete", ps.lastEvaluatedDay >= 0 &&
+         (ps.lastDayResult == DAY_WITHIN || ps.lastDayResult == DAY_DEVIATED));
+  jwFloat(w, "last_day_delta", ps.lastDailyDeviation, 2);
+  jwInt(w, "consecutive_days", (long)ps.consecutiveDeviation);
+  jwBool(w, "quality_change", qualityChangeFlag());
+  jwBool(w, "storage_ok", nvsOk);
+  jwPrintf(w, "}");
+
+  if (w.overflow) {
+    Serial.println("Telemetry JSON overflow - publish skipped.");
+    return;
+  }
+  Serial.println(jsonPayload);
+  if (!mqttClient.publish(TELEMETRY_TOPIC, jsonPayload)) {
+    Serial.println("Telemetry publishing failed!");
+  }
+}
+
+// ============================================================================
+// 23. MEASUREMENT CYCLE
+// ============================================================================
+void printCycleDiagnostics(MonitoringState state) {
+  Serial.println();
+  Serial.println("========== CYCLE ==========");
+  Serial.printf("State: %s | %s\n", stateName(state), stateDetail);
+  if (temperatureValid && humidityValid) {
+    Serial.printf("T %.2f C (filt %.2f) | H %.2f %% (filt %.2f)\n",
+                  (double)temperatureRaw, (double)temperatureFiltered,
+                  (double)humidityRaw, (double)humidityFiltered);
+  } else {
+    Serial.println("DHT22: invalid reading");
+  }
+  if (!MQ135_ENABLED)        Serial.println("MQ135: DISABLED");
+  else if (mq135SampleValid) Serial.printf("MQ135 median ADC: %d (raw counts, uncalibrated)\n", mq135Filtered);
+  else                       Serial.printf("MQ135: INVALID (last median %d, streak %u)\n", mq135LastMedian, (unsigned)mq135InvalidStreak);
+  if (ps.phase == PHASE_MONITORING) {
+    Serial.printf("Ref %.2f +/- %.2f | day %ld | consecutive %lu | last day %s\n",
+                  (double)ps.refMean, (double)ps.refTolerance, (long)ps.accDayIndex,
+                  (unsigned long)ps.consecutiveDeviation, dayResultName(ps.lastDayResult));
+  }
+  Serial.println("===========================");
+}
+
+void completeMeasurementCycle() {
+  if (MQ135_ENABLED) evaluateMQ135Burst(); else markMQ135Unavailable();
+  readDHT22();
+  serviceTimeStatus();
+  advanceExperiment();
+  MonitoringState state = computeMonitoringState();
+  buildStateDetail(state);
+  printCycleDiagnostics(state);
+  updateOLED(state);
+  publishTelemetry(state);
+}
+
+void serviceMeasurement(uint32_t nowMs) {
+  if (!MQ135_ENABLED) {
+    if (nowMs - lastBurstStartMs >= SAMPLE_INTERVAL_MS) {
+      lastBurstStartMs = nowMs;
+      completeMeasurementCycle();
+    }
+    return;
+  }
+  if (serviceMQ135Burst(nowMs)) completeMeasurementCycle();
+}
+
+void serviceCheckpoint(uint32_t nowMs) {
+  if (psDirty && (nowMs - lastCheckpointMs >= CHECKPOINT_INTERVAL_MS)) saveStateNow();
+}
+
+// ============================================================================
+// 24. SERIAL COMMANDS
+// ============================================================================
+void printStatus() {
+  MonitoringState st = computeMonitoringState();
+  buildStateDetail(st);
+  Serial.println();
+  Serial.println("------ STATUS ------");
+  Serial.printf("Firmware %s | uptime %lu s | time %s | NVS %s\n", FIRMWARE_VERSION,
+                (unsigned long)uptimeSec(), timeIsValid() ? "synced" : "NOT synced", nvsOk ? "ok" : "ERROR");
+  Serial.printf("State: %s (%s)\n", stateName(st), stateDetail);
+  Serial.printf("Phase %lu | conditioning %lu/%lu s | baseline target %lu s | day length %lu s\n",
+                (unsigned long)ps.phase, (unsigned long)ps.conditioningDoneSec,
+                (unsigned long)ps.conditioningTargetSec, (unsigned long)ps.baselineTargetSec,
+                (unsigned long)ps.daySec);
+  if (ps.phase == PHASE_MONITORING) {
+    Serial.printf("Reference mean %.2f | std %.2f | tolerance %.2f | n=%lu\n",
+                  (double)ps.refMean, (double)ps.refStd, (double)ps.refTolerance, (unsigned long)ps.refSampleCount);
+    Serial.printf("Anchor epoch %lu | current day %ld | consecutive deviations %lu | latched %lu\n",
+                  (unsigned long)ps.anchorEpoch, (long)ps.accDayIndex,
+                  (unsigned long)ps.consecutiveDeviation, (unsigned long)ps.qualityLatched);
+  }
+  Serial.println("--------------------");
+}
+
+void printHistory() {
+  Serial.printf("Daily history (%lu records)\n", (unsigned long)hist.count);
+  for (uint32_t i = 0; i < hist.count; i++) {
+    const DayRecord& r = hist.rec[i];
+    Serial.printf("day %ld | %s | cov %.1f %% | mean %.2f | dev %.2f | T %.1f C | RH %.1f %%\n",
+                  (long)r.dayIndex, dayResultName(r.result), (double)(r.coverage * 100.0f),
+                  (double)r.mean, (double)r.deviation, (double)r.meanTempC, (double)r.meanHumidity);
+  }
+}
+
+void printHelp() {
+  Serial.println("Commands: HELP, STATUS, HISTORY, BASELINE_START,");
+  Serial.println("          RESET_BASELINE (new experiment, keeps conditioning) + CONFIRM,");
+  Serial.println("          FACTORY_RESET (also restarts conditioning, re-reads constants) + CONFIRM");
+}
+
+void handleCommand(const char* cmd, uint32_t nowMs) {
+  if (pendingAction != PENDING_NONE && (int32_t)(nowMs - pendingDeadlineMs) > 0) pendingAction = PENDING_NONE;
+
+  if (strcmp(cmd, "CONFIRM") == 0) {
+    if (pendingAction == PENDING_RESET_BASELINE) resetExperiment(true);
+    else if (pendingAction == PENDING_FACTORY_RESET) resetExperiment(false);
+    else Serial.println("Nothing to confirm.");
+    pendingAction = PENDING_NONE;
+    return;
+  }
+  pendingAction = PENDING_NONE;   // any other command cancels a pending reset
+
+  if (strcmp(cmd, "HELP") == 0) printHelp();
+  else if (strcmp(cmd, "STATUS") == 0) printStatus();
+  else if (strcmp(cmd, "HISTORY") == 0) printHistory();
+  else if (strcmp(cmd, "BASELINE_START") == 0) {
+    const char* reason = tryStartBaseline();
+    if (reason) Serial.printf("Cannot start baseline: %s\n", reason);
+  } else if (strcmp(cmd, "RESET_BASELINE") == 0) {
+    pendingAction = PENDING_RESET_BASELINE;
+    pendingDeadlineMs = nowMs + 20000;
+    Serial.println("This ERASES the stored reference, daily data and history. Send CONFIRM within 20 s.");
+  } else if (strcmp(cmd, "FACTORY_RESET") == 0) {
+    pendingAction = PENDING_FACTORY_RESET;
+    pendingDeadlineMs = nowMs + 20000;
+    Serial.println("This ERASES everything incl. conditioning progress. Send CONFIRM within 20 s.");
+  } else {
+    Serial.println("Unknown command. Type HELP.");
+  }
+}
+
+void serviceSerialCommands(uint32_t nowMs) {
+  while (Serial.available() > 0) {
+    char c = (char)Serial.read();
+    if (c == '\r' || c == '\n') {
+      if (cmdLen > 0) {
+        cmdBuf[cmdLen] = '\0';
+        handleCommand(cmdBuf, nowMs);
+        cmdLen = 0;
+      }
+    } else if (cmdLen < sizeof(cmdBuf) - 1) {
+      cmdBuf[cmdLen++] = (char)toupper((unsigned char)c);
+    }
+  }
+}
+
+// ============================================================================
+// 25. SETUP / LOOP
+// ============================================================================
+void setup() {
+  Serial.begin(115200);
+  delay(500);   // one-time startup delay only
+
+  Serial.println();
+  Serial.println("==================================================");
+  Serial.println("FOOD SPOILAGE MONITOR - FIXED HEALTHY REFERENCE V1.0");
+  Serial.println("MQ-135 values are RAW ADC counts (uncalibrated)");
+  Serial.println("==================================================");
+
+  prefs.begin(NVS_NAMESPACE, false);
+  loadPersistentState();
+
+  dht.begin();
+  analogReadResolution(12);
+  analogSetPinAttenuation(MQ135_PIN, ADC_11db);
+
+  initializeOLED();
+
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+
+  configTime(0, 0, NTP_SERVER_PRIMARY, NTP_SERVER_SECONDARY);   // UTC epoch; starts when Wi-Fi is up
+
+  mqttClient.setServer(MQTT_SERVER, MQTT_PORT);
+  mqttClient.setKeepAlive(30);
+  mqttClient.setSocketTimeout(5);
+  mqttClient.setBufferSize(1400);
+
+  lastBurstStartMs = millis() - SAMPLE_INTERVAL_MS;   // first cycle immediately
+  lastCheckpointMs = millis();
+
+  printStatus();
+  printHelp();
+  Serial.println("Initialization completed!");
+}
+
+void loop() {
+  uint32_t nowMs = millis();
+  serviceWiFi(nowMs);
+  serviceMQTT(nowMs);
+  serviceSerialCommands(nowMs);
+  serviceMeasurement(nowMs);
+  serviceCheckpoint(nowMs);
+}
