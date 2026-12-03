@@ -54,7 +54,9 @@ The MQ module requires a suitable regulated supply. **Do not connect a 5 V analo
 
 ## Dashboard setup
 
-Open `dashboard/index.html` in a modern browser. It connects to the public HiveMQ WebSocket endpoint and subscribes to the configured topics. For a reliable browser connection, serve the file from localhost or an HTTPS static host.
+**[Open the Food Spoilage Monitoring Dashboard (HTML)](dashboard/index.html)**
+
+The link above opens the dashboard file stored in this repository. To run it locally, download `dashboard/index.html` and open it in a modern browser. It connects to the public HiveMQ WebSocket endpoint and subscribes to the configured topics. For a reliable browser connection, serve the file from localhost or an HTTPS static host.
 
 The public broker is suitable only for demonstration. Public topics are not private: use a private broker with authentication and TLS for real deployments, and choose a unique topic namespace.
 
