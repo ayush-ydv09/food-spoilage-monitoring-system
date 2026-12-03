@@ -1,74 +1,659 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Food Monitoring — Live Dashboard</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Food Spoilage Monitoring System</title>
+
+<!-- Libraries: MQTT.js (browser bundle, exposes global `mqtt`) and Chart.js -->
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+
 <style>
-:root{color-scheme:dark;--bg:#0b1220;--panel:#121f36;--line:#263858;--text:#e7eefb;--muted:#9aacc8;--cyan:#22d3ee;--green:#2ee6a6;--amber:#fbbf24}
-*{box-sizing:border-box}body{margin:0;padding:24px;background:var(--bg);color:var(--text);font:15px system-ui,Segoe UI,sans-serif}
-main{max-width:1100px;margin:auto}header{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:18px}
-h1{margin:0;font-size:clamp(1.4rem,3vw,2rem)}p{color:var(--muted)}.status{color:var(--amber);font-weight:700}.device-state{font-weight:700}.state-online{color:var(--green)}.state-offline{color:#fb7185}.state-unknown{color:var(--amber)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin:22px 0}
-.card,.chart{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
-.label{color:var(--muted);font-size:.85rem}.value{font-size:2rem;font-weight:750;margin-top:8px}.unit{font-size:.9rem;color:var(--muted)}
-.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}.chart{height:280px}
-button{margin-top:16px;background:#164e63;color:white;border:0;border-radius:8px;padding:10px 14px;cursor:pointer}
-small{color:var(--muted)}footer{margin-top:24px;color:var(--muted);font-size:.85rem}
+/* ===================== THEME ===================== */
+:root{
+  --bg:#0b1220; --bg2:#0f1a2e; --card:#121f36; --card2:#162645; --line:#223357;
+  --text:#e6edf7; --muted:#8fa3c4;
+  --green:#2ee6a6; --cyan:#22d3ee; --amber:#fbbf24; --red:#f87171; --grey:#64748b;
+  --radius:14px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  background:radial-gradient(1200px 600px at 10% -10%,#16294d 0%,var(--bg) 55%);
+  color:var(--text); min-height:100vh; padding:20px 16px 48px;
+}
+.wrap{max-width:1280px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:22px;
+  padding-bottom:16px;border-bottom:1px solid var(--line)}
+h1{font-size:clamp(1.3rem,3.2vw,2rem);letter-spacing:.08em;font-weight:800;
+  background:linear-gradient(90deg,var(--green),var(--cyan));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--muted);margin-top:4px;font-size:.95rem}
+.clock{color:var(--muted);font-variant-numeric:tabular-nums;font-size:.9rem}
+
+section{margin-top:26px}
+section>h2{font-size:.85rem;text-transform:uppercase;letter-spacing:.14em;color:var(--cyan);margin-bottom:12px;
+  display:flex;align-items:center;gap:8px}
+section>h2::before{content:"";width:8px;height:8px;border-radius:2px;background:var(--green)}
+
+.grid{display:grid;gap:14px}
+.g4{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.g2{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:var(--radius);padding:16px;
+  box-shadow:0 6px 24px rgba(0,0,0,.25)}
+.card h3{font-size:.78rem;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-weight:600;margin-bottom:8px}
+.big{font-size:2.2rem;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1}
+.big small{font-size:1rem;color:var(--muted);font-weight:500;margin-left:4px}
+.ts{color:var(--muted);font-size:.78rem;margin-top:8px;font-variant-numeric:tabular-nums}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:.92rem}
+.kv:last-child{border-bottom:0}
+.kv span:first-child{color:var(--muted)}
+.kv span:last-child{text-align:right;font-variant-numeric:tabular-nums;word-break:break-all}
+
+/* status pills */
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:.8rem;font-weight:600;
+  border:1px solid transparent}
+.pill::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.ok{color:var(--green);background:rgba(46,230,166,.1);border-color:rgba(46,230,166,.35)}
+.warn{color:var(--amber);background:rgba(251,191,36,.1);border-color:rgba(251,191,36,.35)}
+.bad{color:var(--red);background:rgba(248,113,113,.1);border-color:rgba(248,113,113,.35)}
+.idle{color:var(--grey);background:rgba(100,116,139,.12);border-color:rgba(100,116,139,.35)}
+.info{color:var(--cyan);background:rgba(34,211,238,.1);border-color:rgba(34,211,238,.35)}
+
+.chartbox{position:relative;height:240px}
+canvas{max-width:100%}
+
+/* spoilage */
+.note{font-size:.8rem;color:var(--amber);background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.3);
+  border-radius:10px;padding:10px 12px;margin-bottom:12px;line-height:1.45}
+.verdict{font-size:1.4rem;font-weight:800;margin:6px 0 4px}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:10px}
+label{font-size:.78rem;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+input[type=number]{background:var(--bg2);border:1px solid var(--line);color:var(--text);padding:8px 10px;border-radius:8px;font-size:.9rem;width:100%}
+input:focus{outline:1px solid var(--cyan)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+button{background:var(--bg2);color:var(--text);border:1px solid var(--line);padding:9px 14px;border-radius:9px;cursor:pointer;
+  font-size:.85rem;font-weight:600;transition:.15s}
+button:hover{border-color:var(--cyan);color:var(--cyan)}
+button.primary{background:linear-gradient(90deg,var(--green),var(--cyan));color:#06210f;border:0}
+button.primary:hover{color:#06210f;filter:brightness(1.1)}
+button.danger:hover{border-color:var(--red);color:var(--red)}
+
+/* log & table */
+.log{max-height:300px;overflow:auto;font-size:.85rem}
+.log div{padding:7px 0;border-bottom:1px dashed var(--line);display:flex;gap:10px}
+.log .t{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.log .l-warn{color:var(--amber)} .log .l-bad{color:var(--red)} .log .l-ok{color:var(--green)} .log .l-info{color:var(--cyan)}
+.tablewrap{overflow:auto;max-height:340px;border:1px solid var(--line);border-radius:10px}
+table{width:100%;border-collapse:collapse;font-size:.83rem;font-variant-numeric:tabular-nums}
+th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{position:sticky;top:0;background:var(--card2);color:var(--muted);font-weight:600}
+footer{margin-top:34px;color:var(--muted);font-size:.78rem;text-align:center}
+@media(max-width:560px){.big{font-size:1.8rem}.chartbox{height:210px}}
 </style>
 </head>
-<body><main>
-<header><div><h1>Food Monitoring System</h1><p>ESP32 · DHT22 · MQ-135 · MQTT telemetry</p></div><div>Broker: <span id="mqttState" class="status">Connecting…</span><br>ESP32: <span id="deviceState" class="device-state state-unknown">Unknown</span><br><small id="lastSeen">Waiting for telemetry</small></div></header>
-<section class="grid">
-<div class="card"><div class="label">Temperature</div><div class="value" id="temp">— <span class="unit">°C</span></div></div>
-<div class="card"><div class="label">Relative humidity</div><div class="value" id="hum">— <span class="unit">%</span></div></div>
-<div class="card"><div class="label">MQ-135 raw ADC</div><div class="value" id="gas">—</div></div>
-<div class="card"><div class="label">Wi-Fi RSSI</div><div class="value" id="rssi">— <span class="unit">dBm</span></div></div>
-</section>
-<section class="charts">
-<div class="chart"><div class="label">Temperature (°C)</div><canvas id="tempChart"></canvas></div>
-<div class="chart"><div class="label">Humidity (%)</div><canvas id="humChart"></canvas></div>
-<div class="chart"><div class="label">MQ-135 raw ADC</div><canvas id="gasChart"></canvas></div>
-</section>
-<button id="csv">Export visible readings as CSV</button>
-<footer>MQ-135 values are raw ADC readings, not calibrated gas concentrations. This dashboard is an experimental monitor, not a validated food-safety or spoilage detector. Public MQTT topics are visible to others; use a private authenticated broker for deployment.</footer>
-</main>
+<body>
+<div class="wrap">
+
+  <header>
+    <div>
+      <h1>FOOD SPOILAGE MONITORING SYSTEM</h1>
+      <div class="sub">Real-Time IoT Sensor Monitoring &amp; Analytics</div>
+    </div>
+    <div class="clock" id="clock">--</div>
+  </header>
+
+  <!-- ============ A. SYSTEM OVERVIEW ============ -->
+  <section>
+    <h2>System Overview</h2>
+    <div class="grid g3">
+      <div class="card">
+        <h3>Connectivity</h3>
+        <div class="kv"><span>Device status</span><span id="ov-device"><span class="pill idle">Unknown</span></span></div>
+        <div class="kv"><span>MQTT broker</span><span id="ov-mqtt"><span class="pill idle">Connecting</span></span></div>
+        <div class="kv"><span>Last telemetry</span><span id="ov-last">—</span></div>
+        <div class="kv"><span>Time since last</span><span id="ov-ago">—</span></div>
+      </div>
+      <div class="card">
+        <h3>Device</h3>
+        <div class="kv"><span>ESP32 device ID</span><span id="ov-id">—</span></div>
+        <div class="kv"><span>Wi-Fi signal</span><span id="ov-rssi">—</span></div>
+        <div class="kv"><span>Telemetry interval</span><span id="ov-int">— (expected 5 s)</span></div>
+        <div class="kv"><span>Messages received</span><span id="ov-count">0</span></div>
+      </div>
+      <div class="card">
+        <h3>MQTT Configuration</h3>
+        <div class="kv"><span>WebSocket URL</span><span>wss://broker.hivemq.com:8884/mqtt</span></div>
+        <div class="kv"><span>Browser client ID</span><span id="ov-cid">—</span></div>
+        <div class="kv"><span>Telemetry topic</span><span>foodmonitor/ayush-7k3q-esp32/telemetry</span></div>
+        <div class="kv"><span>Status topic</span><span>foodmonitor/ayush-7k3q-esp32/status</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ B. LIVE READINGS ============ -->
+  <section>
+    <h2>Live Sensor Readings</h2>
+    <div class="grid g4">
+      <div class="card"><h3>Temperature (filtered)</h3><div class="big" id="v-temp">--<small>°C</small></div><div class="ts" id="t-temp">No data yet</div></div>
+      <div class="card"><h3>Relative Humidity (filtered)</h3><div class="big" id="v-hum">--<small>%</small></div><div class="ts" id="t-hum">No data yet</div></div>
+      <div class="card"><h3>MQ-135 Raw ADC</h3><div class="big" id="v-mq">--<small>raw</small></div><div class="ts" id="t-mq">No data yet</div></div>
+      <div class="card"><h3>Wi-Fi RSSI</h3><div class="big" id="v-rssi">--<small>dBm</small></div><div class="ts" id="t-rssi">No data yet</div></div>
+    </div>
+  </section>
+
+  <!-- ============ C. CHARTS ============ -->
+  <section>
+    <h2>Real-Time Charts (latest 60 readings)</h2>
+    <div class="grid g3">
+      <div class="card"><h3>Temperature vs Time (°C)</h3><div class="chartbox"><canvas id="c-temp"></canvas></div></div>
+      <div class="card"><h3>Humidity vs Time (%)</h3><div class="chartbox"><canvas id="c-hum"></canvas></div></div>
+      <div class="card"><h3>MQ-135 Raw ADC vs Time</h3><div class="chartbox"><canvas id="c-mq"></canvas></div><div class="ts">Dashed: reference mean (blue) and ± tolerance (red). The rule applies to daily means, not single points.</div></div>
+    </div>
+  </section>
+
+  <!-- ============ D. SENSOR STATUS ============ -->
+  <section>
+    <h2>Sensor Status</h2>
+    <div class="grid g4">
+      <div class="card"><h3>DHT22</h3><div id="s-dht"><span class="pill idle">No data</span></div><div class="ts">Based on reading validity only; not a hardware health check.</div></div>
+      <div class="card"><h3>MQ-135</h3><div id="s-mq"><span class="pill idle">No data</span></div><div class="ts">Indicates a numeric value was received only.</div></div>
+      <div class="card"><h3>ESP32</h3><div id="s-esp"><span class="pill idle">Unknown</span></div><div class="ts">Telemetry timeout + status topic.</div></div>
+      <div class="card"><h3>MQTT</h3><div id="s-mqtt"><span class="pill idle">Connecting</span></div><div class="ts">Browser ↔ HiveMQ WebSocket link.</div></div>
+    </div>
+  </section>
+
+  <!-- ============ FIRMWARE FIXED-REFERENCE MONITORING ============ -->
+  <section>
+    <h2>ESP32 Fixed-Reference Monitoring</h2>
+    <div class="note"><b>EXPERIMENTAL / NOT VALIDATED.</b> The ESP32 makes every decision shown here; this page only displays it. MQ-135 values are raw ADC counts. The 3 × SD and two-day rule is a proposed engineering rule, not a spoilage or food-safety verdict.</div>
+    <div class="grid g3">
+      <div class="card">
+        <h3>Firmware state</h3>
+        <div class="verdict" id="fw-state">Not reported</div>
+        <div class="ts" id="fw-detail">Waiting for V1.0 firmware telemetry…</div>
+        <div class="kv"><span>Warm-up remaining</span><span id="fw-warm">—</span></div>
+        <div class="kv"><span>NVS storage</span><span id="fw-nvs">—</span></div>
+      </div>
+      <div class="card">
+        <h3>Reference and daily result (raw ADC counts)</h3>
+        <div class="kv"><span>Reference mean / SD</span><span id="fw-ref">—</span></div>
+        <div class="kv"><span>Tolerance (3 × SD)</span><span id="fw-tol">—</span></div>
+        <div class="kv"><span>Last closed day</span><span id="fw-day">—</span></div>
+        <div class="kv"><span>Day mean / difference from reference</span><span id="fw-mean">—</span></div>
+        <div class="kv"><span>Consecutive deviating days</span><span id="fw-run">—</span></div>
+      </div>
+      <div class="card">
+        <h3>Environment (context only)</h3>
+        <div class="kv"><span>Raw temperature / humidity</span><span><span id="en-traw">—</span> / <span id="en-hraw">—</span></span></div>
+        <div class="kv"><span>Reference temperature / humidity</span><span><span id="en-tbase">—</span> / <span id="en-hbase">—</span></span></div>
+        <div class="kv"><span>Difference from reference</span><span><span id="en-tdev">—</span> / <span id="en-hdev">—</span></span></div>
+        <div class="kv"><span>Temperature trend (~1 min)</span><span id="tr-temp">—</span></div>
+        <div class="kv"><span>Humidity trend (~1 min)</span><span id="tr-hum">—</span></div>
+        <div class="kv"><span>MQ-135 trend (~1 min)</span><span id="tr-mq">—</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ F. ALERTS & EVENT LOG ============ -->
+  <section>
+    <h2>Alerts &amp; Event Log</h2>
+    <div class="grid g2">
+      <div class="card"><h3>Event log (newest first)</h3><div class="log" id="log"></div></div>
+      <div class="card">
+        <h3>Detection settings (experimental)</h3>
+        <div class="form">
+          <label>ESP32 offline timeout (s)<input type="number" id="cfg-timeout" min="6" value="15"></label>
+          <label>Unusual change: temp step (°C)<input type="number" id="cfg-dtemp" step="any" value="3"></label>
+          <label>Unusual change: humidity step (%)<input type="number" id="cfg-dhum" step="any" value="10"></label>
+          <label>Unusual change: MQ-135 step (% of previous)<input type="number" id="cfg-dmq" step="any" value="25"></label>
+        </div>
+        <div class="btns"><button class="primary" id="btn-save-cfg">Apply</button></div>
+        <div class="ts">"Unusual change" compares each reading with the previous valid reading. Defaults are only starting points; tune them to your setup.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ G. DATA HISTORY ============ -->
+  <section>
+    <h2>Data History</h2>
+    <div class="card">
+      <div class="btns" style="margin:0 0 12px">
+        <button class="primary" id="btn-csv">Export CSV</button>
+        <button class="danger" id="btn-clear">Clear history</button>
+        <span class="ts" id="hist-count" style="align-self:center;margin:0">0 records</span>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Time</th><th>Temp (°C)</th><th>Humidity (%)</th><th>MQ-135 raw</th><th>RSSI (dBm)</th><th>Status</th></tr></thead>
+          <tbody id="hist-body"></tbody>
+        </table>
+      </div>
+      <div class="ts">Shows the latest 50 rows; CSV export includes the full stored history (max 5000 records, kept in this browser's localStorage).</div>
+    </div>
+  </section>
+
+  <footer>Data source: ESP32 → HiveMQ public broker → this dashboard. Live data only, no simulated readings.</footer>
+</div>
+
 <script>
+/* ==========================================================
+ *  FOOD SPOILAGE MONITORING DASHBOARD
+ *  Live data only: every value shown originates from MQTT.
+ * ========================================================== */
 'use strict';
-const MQTT_URL='wss://broker.hivemq.com:8884/mqtt';
-const DEVICE_ID='ayush-7k3q-esp32';
-const TOPIC_TELEMETRY='foodmonitor/'+DEVICE_ID+'/telemetry';
-const TOPIC_STATUS='foodmonitor/'+DEVICE_ID+'/status';
-const maxPoints=60, records=[];\nconst DEVICE_TIMEOUT_MS=15000;\nlet lastTelemetryAt=0;\nlet deviceReportedOnline=false;
-const $=id=>document.getElementById(id);
-const charts={};
-function makeChart(id,label){return new Chart($(id),{type:'line',data:{labels:[],datasets:[{label,data:[],borderColor:'#22d3ee',backgroundColor:'rgba(34,211,238,.12)',fill:true,tension:.25,pointRadius:1}]},options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{display:false}},scales:{x:{ticks:{display:false}},y:{ticks:{color:'#9aacc8'},grid:{color:'#263858'}}}}});}
-charts.temp=makeChart('tempChart','Temperature');charts.hum=makeChart('humChart','Humidity');charts.gas=makeChart('gasChart','MQ-135 raw ADC');
-function addPoint(chart,label,value){chart.data.labels.push(label);chart.data.datasets[0].data.push(value);if(chart.data.labels.length>maxPoints){chart.data.labels.shift();chart.data.datasets[0].data.shift();}chart.update('none');}
-function setDeviceState(state){\n const el=$('deviceState');\n el.textContent=state;\n el.className='device-state '+(state==='Online'?'state-online':state==='Offline'?'state-offline':'state-unknown');\n}\nfunction handleDeviceStatus(payload){\n const state=String(payload).trim().toLowerCase();\n if(state==='online'){deviceReportedOnline=true;setDeviceState('Online');}\n else if(state==='offline'){deviceReportedOnline=false;setDeviceState('Offline');}\n else console.warn('Unknown device status:',state);\n}\nfunction handleTelemetry(payload){
- let d;try{d=JSON.parse(payload);}catch(e){console.warn('Invalid telemetry JSON',e);return;}
- if(d.device_id && d.device_id!==DEVICE_ID)return;
- const t=d.temperature!==null && d.temperature!==undefined && Number.isFinite(Number(d.temperature))?Number(d.temperature):null;
- const h=d.humidity!==null && d.humidity!==undefined && Number.isFinite(Number(d.humidity))?Number(d.humidity):null;
- const gas=d.mq135_raw!==null && d.mq135_raw!==undefined && Number.isFinite(Number(d.mq135_raw))?Number(d.mq135_raw):null;
- const rssi=d.rssi!==null && d.rssi!==undefined && Number.isFinite(Number(d.rssi))?Number(d.rssi):null;
- $('temp').innerHTML=(t===null?'—':t.toFixed(1))+' <span class="unit">°C</span>';
- $('hum').innerHTML=(h===null?'—':h.toFixed(1))+' <span class="unit">%</span>';
- $('gas').textContent=gas===null?'—':Math.round(gas);
- $('rssi').innerHTML=(rssi===null?'—':Math.round(rssi))+' <span class="unit">dBm</span>';
- const now=new Date();lastTelemetryAt=Date.now();deviceReportedOnline=true;setDeviceState('Online');$('lastSeen').textContent='Last packet: '+now.toLocaleTimeString();
- addPoint(charts.temp,now.toLocaleTimeString(),t);addPoint(charts.hum,now.toLocaleTimeString(),h);addPoint(charts.gas,now.toLocaleTimeString(),gas);
- records.push({time:now.toISOString(),temperature:t,humidity:h,mq135_raw:gas,rssi});
- if(records.length>5000)records.shift();
+
+/* ---------- 1. CONFIGURATION (exact values from project spec) ---------- */
+const MQTT_URL        = 'wss://broker.hivemq.com:8884/mqtt'; // secure WebSocket, port 8884
+const TOPIC_TELEMETRY = 'foodmonitor/ayush-7k3q-esp32/telemetry';
+const TOPIC_STATUS    = 'foodmonitor/ayush-7k3q-esp32/status';
+const EXPECTED_DEVICE = 'ayush-7k3q-esp32';
+const EXPECTED_INTERVAL_S = 5;      // ESP32 publishes every 5 s
+const CHART_POINTS    = 60;         // rolling window on charts
+const MAX_HISTORY     = 5000;       // stored records cap
+const TABLE_ROWS      = 50;         // rows displayed in history table
+const LS_HISTORY = 'fsm_history_v1', LS_SETTINGS = 'fsm_settings_v1';
+
+/* DHT22 datasheet operating range, used only to flag clearly invalid readings */
+const DHT_T_MIN = -40, DHT_T_MAX = 80, DHT_H_MIN = 0, DHT_H_MAX = 100;
+
+/* ---------- 2. STATE ---------- */
+const state = {
+  history: [],            // {ts(ms), device_id, temperature, humidity, mq135_raw, rssi, status, dht_valid}
+  lastTs: null,           // ms of last telemetry
+  gaps: [],               // recent inter-arrival gaps (s)
+  count: 0,
+  mqtt: 'connecting',     // connecting | connected | reconnecting | offline | error
+  device: 'unknown',      // unknown | online | offline
+  dhtValid: null, mqAvail: null,
+  lastValid: null,        // last valid record for step-change detection
+  settings: {
+    timeout: 15, dTemp: 3, dHum: 10, dMq: 25
+  }
+};
+
+/* ---------- 3. SMALL HELPERS ---------- */
+const $ = id => document.getElementById(id);
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+const fmtTime = ms => new Date(ms).toLocaleTimeString([], {hour12:false});
+const fmtDateTime = ms => new Date(ms).toLocaleString([], {hour12:false});
+function pill(cls, text){ const s=document.createElement('span'); s.className='pill '+cls; s.textContent=text; return s; }
+function setPill(el, cls, text){ el.replaceChildren(pill(cls,text)); }
+function numOrNull(v){ if(v===''||v===null||v===undefined) return null; const n=Number(v); return Number.isFinite(n)?n:null; }
+
+/* ---------- 4. SETTINGS PERSISTENCE ---------- */
+function loadSettings(){
+  try{ Object.assign(state.settings, JSON.parse(localStorage.getItem(LS_SETTINGS)||'{}')); }catch(e){}
+  const s=state.settings;
+  $('cfg-timeout').value = s.timeout; $('cfg-dtemp').value = s.dTemp; $('cfg-dhum').value = s.dHum; $('cfg-dmq').value = s.dMq;
 }
-const client=mqtt.connect(MQTT_URL,{clientId:'foodmon-web-'+Math.random().toString(16).slice(2),clean:true,reconnectPeriod:3000,connectTimeout:10000,keepalive:30,protocolVersion:4});
-client.on('connect',()=>{$('mqttState').textContent='Connected';client.subscribe([TOPIC_TELEMETRY,TOPIC_STATUS]);});
-client.on('reconnect',()=>{$('mqttState').textContent='Reconnecting…';});
-client.on('close',()=>{$('mqttState').textContent='Disconnected';});
-client.on('error',e=>{$('mqttState').textContent='MQTT error';console.error(e);});
-client.on('message',(topic,payload)=>{const message=new TextDecoder().decode(payload);if(topic===TOPIC_TELEMETRY)handleTelemetry(message);else if(topic===TOPIC_STATUS)handleDeviceStatus(message);});\nsetInterval(()=>{if(lastTelemetryAt && Date.now()-lastTelemetryAt>DEVICE_TIMEOUT_MS){setDeviceState('Offline');}else if(!lastTelemetryAt && !deviceReportedOnline){/* Await retained device status or first telemetry. */}},3000);
-$('csv').addEventListener('click',()=>{if(!records.length){alert('No telemetry received yet.');return;}const cols=Object.keys(records[0]);const quote=v=>v===null?'':'"'+String(v).replace(/"/g,'""')+'"';const csv=[cols.join(','),...records.map(r=>cols.map(k=>quote(r[k])).join(','))].join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='food-monitor-readings.csv';a.click();URL.revokeObjectURL(a.href);});
-window.addEventListener('beforeunload',()=>client.end(true));
-</script></body></html>
+function saveSettings(){ try{ localStorage.setItem(LS_SETTINGS, JSON.stringify(state.settings)); }catch(e){} }
+function loadHistory(){
+  try{ const h=JSON.parse(localStorage.getItem(LS_HISTORY)||'[]'); if(Array.isArray(h)) state.history=h.slice(-MAX_HISTORY); }catch(e){}
+}
+let saveTimer=null;
+function saveHistorySoon(){ // debounce writes
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(()=>{ try{ localStorage.setItem(LS_HISTORY, JSON.stringify(state.history)); }catch(e){} },1500);
+}
+
+/* ---------- 5. EVENT LOG ---------- */
+const events=[];
+function logEvent(level, msg){
+  events.unshift({ts:Date.now(), level, msg});
+  if(events.length>200) events.pop();
+  const box=$('log'); box.replaceChildren();
+  events.forEach(e=>{
+    const row=document.createElement('div');
+    const t=document.createElement('span'); t.className='t'; t.textContent=fmtDateTime(e.ts);
+    const m=document.createElement('span'); m.className='l-'+e.level; m.textContent=e.msg;
+    row.append(t,m); box.appendChild(row);
+  });
+}
+
+/* ---------- 6. CHARTS ---------- */
+function makeChart(canvasId, label, color){
+  return new Chart($(canvasId), {
+    type:'line',
+    data:{labels:[], datasets:[{label, data:[], borderColor:color, backgroundColor:color+'22', fill:true,
+      tension:.3, pointRadius:2, borderWidth:2, spanGaps:false}]},
+    options:{
+      responsive:true, maintainAspectRatio:false, animation:{duration:350},
+      plugins:{legend:{display:false}},
+      scales:{
+        x:{ticks:{color:'#8fa3c4',maxTicksLimit:6,maxRotation:0},grid:{color:'#22335733'}},
+        y:{ticks:{color:'#8fa3c4'},grid:{color:'#22335755'}}
+      }
+    }
+  });
+}
+const charts = {
+  temp: makeChart('c-temp','Temperature (°C)','#22d3ee'),
+  hum:  makeChart('c-hum','Humidity (%)','#2ee6a6'),
+  mq:   makeChart('c-mq','MQ-135 raw','#fbbf24')
+};
+[['Reference mean','#22d3ee'],['Reference + tolerance','#f87171'],['Reference - tolerance','#f87171']].forEach(([label,color])=>
+  charts.mq.data.datasets.push({label,data:[],borderColor:color,borderDash:[6,4],borderWidth:1,pointRadius:0,fill:false}));
+function refreshCharts(){
+  const win = state.history.slice(-CHART_POINTS);
+  const labels = win.map(r=>fmtTime(r.ts));
+  charts.temp.data.labels=labels; charts.temp.data.datasets[0].data=win.map(r=>r.temperature);
+  charts.hum.data.labels=labels;  charts.hum.data.datasets[0].data=win.map(r=>r.humidity);
+  charts.mq.data.labels=labels;   charts.mq.data.datasets[0].data=win.map(r=>isNum(r.mq135_raw)?r.mq135_raw:null);
+  const line=k=>win.map(r=>isNum(r.mq135_ref_mean)&&isNum(r.mq135_tolerance)?r.mq135_ref_mean+k*r.mq135_tolerance:null);
+  [0,1,-1].forEach((k,i)=>{ charts.mq.data.datasets[i+1].data=line(k); });
+  Object.values(charts).forEach(c=>c.update());
+}
+
+/* ---------- 7. TELEMETRY HANDLING ---------- */
+function handleTelemetry(raw){
+  let d;
+  try{ d=JSON.parse(raw); if(typeof d!=='object'||d===null||Array.isArray(d)) throw new Error('not an object'); }
+  catch(err){ logEvent('warn','Malformed telemetry JSON ignored: '+err.message); return; }
+
+  const now=Date.now();
+  // Exact keys from the ESP32 firmware: temperature, humidity, mq135_raw, rssi, status, device_id
+  const rec={
+    ts:now,
+    device_id: typeof d.device_id==='string'?d.device_id:'',
+    temperature: isNum(d.temperature)?d.temperature:null,
+    humidity:    isNum(d.humidity)?d.humidity:null,
+    mq135_raw:   isNum(d.mq135_raw)?d.mq135_raw:null,
+    rssi:        isNum(d.rssi)?d.rssi:null,
+    status:      typeof d.status==='string'?d.status:'',
+    temperature_raw: isNum(d.temperature_raw)?d.temperature_raw:null,
+    humidity_raw:    isNum(d.humidity_raw)?d.humidity_raw:null,
+    temperature_baseline: isNum(d.temperature_baseline)?d.temperature_baseline:null,
+    humidity_baseline:    isNum(d.humidity_baseline)?d.humidity_baseline:null,
+    temperature_deviation: isNum(d.temperature_deviation)?d.temperature_deviation:null,
+    humidity_deviation:    isNum(d.humidity_deviation)?d.humidity_deviation:null,
+    baseline_ready:  typeof d.baseline_ready==='boolean'?d.baseline_ready:null,
+    mq135_available: typeof d.mq135_available==='boolean'?d.mq135_available:null,
+    monitor_state: typeof d.monitor_state==='string'?d.monitor_state:(typeof d.monitoring_state==='string'?d.monitoring_state:''),
+    state_detail:  typeof d.state_detail==='string'?d.state_detail:'',
+    preheat_remaining_s: isNum(d.preheat_remaining_s)?d.preheat_remaining_s:(isNum(d.conditioning_target_s)&&isNum(d.conditioning_done_s)?Math.max(0,d.conditioning_target_s-d.conditioning_done_s):null),
+    mq135_ref_mean:  isNum(d.mq135_ref_mean)?d.mq135_ref_mean:null,
+    mq135_ref_sd:    isNum(d.mq135_ref_sd)?d.mq135_ref_sd:(isNum(d.mq135_ref_std)?d.mq135_ref_std:null),
+    mq135_tolerance: isNum(d.mq135_tolerance)?d.mq135_tolerance:(isNum(d.mq135_ref_tolerance)?d.mq135_ref_tolerance:null),
+    last_day:        isNum(d.last_day)?d.last_day:(isNum(d.last_evaluated_day)?d.last_evaluated_day+1:null),
+    last_day_complete: typeof d.last_day_complete==='boolean'?d.last_day_complete:(typeof d.last_day_result==='string'?['WITHIN','DEVIATED'].includes(d.last_day_result):null),
+    last_day_mean:   isNum(d.last_day_mean)?d.last_day_mean:null,
+    last_day_delta:  isNum(d.last_day_delta)?d.last_day_delta:(isNum(d.last_day_deviation)?d.last_day_deviation:null),
+    consecutive_days: isNum(d.consecutive_days)?d.consecutive_days:(isNum(d.consecutive_deviation_days)?d.consecutive_deviation_days:null),
+    quality_change:  typeof d.quality_change==='boolean'?d.quality_change:(typeof d.possible_quality_change==='boolean'?d.possible_quality_change:null),
+    storage_ok:      typeof d.storage_ok==='boolean'?d.storage_ok:(typeof d.nvs_ok==='boolean'?d.nvs_ok:null)
+  };
+  if(rec.device_id && rec.device_id!==EXPECTED_DEVICE){
+    logEvent('warn','Telemetry from unexpected device_id "'+rec.device_id.slice(0,40)+'" ignored.'); return;
+  }
+  rec.dht_valid = rec.temperature!==null && rec.humidity!==null &&
+    rec.temperature>=DHT_T_MIN && rec.temperature<=DHT_T_MAX && rec.humidity>=DHT_H_MIN && rec.humidity<=DHT_H_MAX;
+
+  // inter-arrival gap for measured interval
+  if(state.lastTs){ state.gaps.push((now-state.lastTs)/1000); if(state.gaps.length>10) state.gaps.shift(); }
+  state.lastTs=now; state.count++;
+
+  // device came (back) online
+  if(state.device!=='online'){ logEvent('ok','ESP32 online (telemetry received).'); }
+  state.device='online';
+
+  // DHT22 validity transitions
+  if(state.dhtValid!==rec.dht_valid){
+    if(!rec.dht_valid) logEvent('bad','Invalid DHT22 reading (temp='+rec.temperature+', RH='+rec.humidity+').');
+    else if(state.dhtValid===false) logEvent('ok','DHT22 readings valid again.');
+  }
+  state.dhtValid=rec.dht_valid;
+  state.mqAvail=rec.mq135_raw!==null;
+
+  // unusual step-change detection vs previous valid record
+  detectUnusual(rec);
+  if(rec.dht_valid||rec.mq135_raw!==null) state.lastValid={...(state.lastValid||{}),
+      ...(rec.dht_valid?{temperature:rec.temperature,humidity:rec.humidity}:{}),
+      ...(rec.mq135_raw!==null?{mq135_raw:rec.mq135_raw}:{})};
+
+  const prev=state.history[state.history.length-1];
+  if(rec.monitor_state && (!prev || prev.monitor_state!==rec.monitor_state))
+    logEvent(rec.monitor_state==='SENSOR ERROR'||rec.monitor_state==='POSSIBLE QUALITY CHANGE'?'bad':'info','Firmware state: '+rec.monitor_state);
+  if(rec.last_day>0 && prev && prev.last_day!==rec.last_day)
+    logEvent('info','Monitoring day '+rec.last_day+' closed'+(rec.last_day_complete?'.':' (incomplete, not judged).'));
+  if(rec.storage_ok===false && (!prev || prev.storage_ok!==false)) logEvent('bad','ESP32 reports an NVS storage error.');
+
+  state.history.push(rec);
+  if(state.history.length>MAX_HISTORY) state.history.shift();
+  saveHistorySoon();
+
+  renderAll();
+}
+
+function detectUnusual(r){
+  const p=state.lastValid, s=state.settings; if(!p) return;
+  if(r.dht_valid && isNum(p.temperature) && Math.abs(r.temperature-p.temperature)>=s.dTemp)
+    logEvent('warn','Unusual temperature change: '+p.temperature.toFixed(1)+' → '+r.temperature.toFixed(1)+' °C');
+  if(r.dht_valid && isNum(p.humidity) && Math.abs(r.humidity-p.humidity)>=s.dHum)
+    logEvent('warn','Unusual humidity change: '+p.humidity.toFixed(1)+' → '+r.humidity.toFixed(1)+' %');
+  if(r.mq135_raw!==null && isNum(p.mq135_raw)){
+    const ref=Math.max(Math.abs(p.mq135_raw),1);
+    if(Math.abs(r.mq135_raw-p.mq135_raw)/ref*100>=s.dMq)
+      logEvent('warn','Unusual MQ-135 change: '+p.mq135_raw+' → '+r.mq135_raw+' raw');
+  }
+}
+
+function handleStatus(raw){
+  // status payload may be plain text ("online") or JSON ({"status":"online"})
+  let v=String(raw).trim();
+  try{ const j=JSON.parse(v); if(j&&typeof j==='object'&&typeof j.status==='string') v=j.status; else if(typeof j==='string') v=j; }catch(e){}
+  v=v.toLowerCase();
+  if(v==='online'){ if(state.device!=='online') logEvent('ok','ESP32 reports status: online.'); state.device='online'; }
+  else if(v==='offline'){ if(state.device!=='offline') logEvent('bad','ESP32 reports status: offline.'); state.device='offline'; }
+  else logEvent('info','Status topic message: '+v.slice(0,60));
+  renderAll();
+}
+
+/* ---------- 8. TRENDS & SPOILAGE INDICATOR ---------- */
+// Least-squares slope (units per minute) over the last n points of a series [{t(ms), v}]
+function slopePerMin(series){
+  if(series.length<4) return null;
+  const t0=series[0].t, xs=series.map(p=>(p.t-t0)/60000), ys=series.map(p=>p.v);
+  const n=xs.length, mx=xs.reduce((a,b)=>a+b)/n, my=ys.reduce((a,b)=>a+b)/n;
+  let num=0, den=0; for(let i=0;i<n;i++){ num+=(xs[i]-mx)*(ys[i]-my); den+=(xs[i]-mx)**2; }
+  return den===0?null:num/den;
+}
+function trendText(slope, unit, eps){ // eps only decides arrow glyph (display), not any spoilage logic
+  if(slope===null) return 'collecting…';
+  const arrow = Math.abs(slope)<eps ? '→' : (slope>0?'↑':'↓');
+  return arrow+' '+(slope>=0?'+':'')+slope.toFixed(2)+' '+unit+'/min';
+}
+const avg = a => a.reduce((x,y)=>x+y,0)/a.length;
+
+function renderEnvironment(){
+  const h=state.history, last=h[h.length-1];
+  const f=(v,u)=>isNum(v)?v.toFixed(2)+' '+u:'—';
+  const d=(v,u)=>isNum(v)?(v>=0?'+':'')+v.toFixed(2)+' '+u:'—';
+  $('en-traw').textContent=f(last&&last.temperature_raw,'°C');
+  $('en-hraw').textContent=f(last&&last.humidity_raw,'%');
+  $('en-tbase').textContent=f(last&&last.temperature_baseline,'°C');
+  $('en-hbase').textContent=f(last&&last.humidity_baseline,'%');
+  $('en-tdev').textContent=d(last&&last.temperature_deviation,'°C');
+  $('en-hdev').textContent=d(last&&last.humidity_deviation,'%');
+  const series=k=>h.filter(r=>isNum(r[k])).slice(-12).map(r=>({t:r.ts,v:r[k]}));
+  $('tr-temp').textContent=trendText(slopePerMin(series('temperature')),'°C',0.05);
+  $('tr-hum').textContent =trendText(slopePerMin(series('humidity')),'%',0.2);
+  $('tr-mq').textContent  =trendText(slopePerMin(series('mq135_raw')),'raw',1);
+}
+
+/* ---------- FIRMWARE MONITORING (display only; ESP32 makes the decision) ---------- */
+function renderFirmware(){
+  const r=state.history[state.history.length-1];
+  const f=v=>isNum(v)?v.toFixed(2):'—';
+  const el=$('fw-state');
+  if(!r||!r.monitor_state){
+    el.textContent='Not reported'; el.style.color='var(--muted)';
+    $('fw-detail').textContent='Waiting for V1.0 firmware telemetry…';
+    ['fw-warm','fw-nvs','fw-ref','fw-tol','fw-day','fw-mean','fw-run'].forEach(i=>$(i).textContent='—');
+    return;
+  }
+  const colors={'STABLE':'var(--green)','OBSERVING':'var(--amber)','POSSIBLE QUALITY CHANGE':'var(--red)','SENSOR ERROR':'var(--red)'};
+  const live=state.device==='online' && state.lastTs!==null;
+  el.textContent=r.monitor_state; el.style.color=live?(colors[r.monitor_state]||'var(--cyan)'):'var(--muted)';
+  $('fw-detail').textContent=(live?'':'NOT LIVE, last stored message. ')+r.state_detail.replace(/_/g,' ')+
+    (r.quality_change&&r.monitor_state!=='POSSIBLE QUALITY CHANGE'?' · quality change was latched earlier':'');
+  const w=r.preheat_remaining_s;
+  $('fw-warm').textContent=!isNum(w)?'—':w>0?Math.floor(w/3600)+' h '+Math.floor(w%3600/60)+' min':'None';
+  $('fw-nvs').textContent=r.storage_ok===null?'—':r.storage_ok?'No error reported':'ERROR';
+  $('fw-ref').textContent=f(r.mq135_ref_mean)+' / '+f(r.mq135_ref_sd);
+  $('fw-tol').textContent=isNum(r.mq135_tolerance)?'± '+f(r.mq135_tolerance):'—';
+  $('fw-day').textContent=r.last_day>0?'Day '+r.last_day+(r.last_day_complete?' (complete)':' (incomplete, not judged)'):'None yet';
+  $('fw-mean').textContent=f(r.last_day_mean)+' / '+f(r.last_day_delta);
+  $('fw-run').textContent=isNum(r.consecutive_days)?String(r.consecutive_days):'—';
+}
+
+/* ---------- 9. RENDERING ---------- */
+function renderMqttPill(){
+  const m=state.mqtt, map={connected:['ok','Connected'],connecting:['idle','Connecting'],reconnecting:['warn','Reconnecting'],offline:['bad','Disconnected'],error:['bad','Error']};
+  const [c,t]=map[m]||['idle',m];
+  setPill($('ov-mqtt'),c,t); setPill($('s-mqtt'),c,t);
+}
+function renderDevicePill(){
+  const map={online:['ok','Online'],offline:['bad','Offline'],unknown:['idle','Unknown']};
+  const [c,t]=map[state.device]; setPill($('ov-device'),c,t); setPill($('s-esp'),c,t);
+}
+function renderTick(){ // runs every second
+  $('clock').textContent=fmtDateTime(Date.now());
+  if(state.lastTs){
+    const ago=(Date.now()-state.lastTs)/1000;
+    $('ov-ago').textContent=ago.toFixed(0)+' s ago';
+    // device offline detection by telemetry timeout
+    if(state.device==='online' && ago>state.settings.timeout){
+      state.device='offline'; logEvent('bad','ESP32 offline: no telemetry for '+Math.round(ago)+' s (timeout '+state.settings.timeout+' s).');
+      renderDevicePill(); renderFirmware();
+    }
+  }
+}
+function renderAll(){
+  renderMqttPill(); renderDevicePill();
+  const last=state.history[state.history.length-1];
+  if(last){
+    if(state.dhtValid===null){ state.dhtValid=last.dht_valid; state.mqAvail=last.mq135_raw!==null; }
+    const ts=fmtDateTime(last.ts);
+    const t=$('v-temp'), h=$('v-hum');
+    t.firstChild.textContent = last.temperature!==null ? last.temperature.toFixed(1) : '--';
+    h.firstChild.textContent = last.humidity!==null ? last.humidity.toFixed(1) : '--';
+    $('v-mq').firstChild.textContent   = last.mq135_raw!==null ? String(Math.round(last.mq135_raw)) : '--';
+    $('v-rssi').firstChild.textContent = last.rssi!==null ? String(Math.round(last.rssi)) : '--';
+    ['temp','hum','mq','rssi'].forEach(k=>$('t-'+k).textContent='Updated '+ts);
+    $('ov-last').textContent=ts; $('ov-id').textContent=last.device_id||EXPECTED_DEVICE;
+    $('ov-rssi').textContent = last.rssi!==null ? last.rssi+' dBm' : '—';
+    if(state.gaps.length) $('ov-int').textContent='~'+avg(state.gaps).toFixed(1)+' s measured (expected '+EXPECTED_INTERVAL_S+' s)';
+    // sensor status
+    if(state.dhtValid) setPill($('s-dht'),'ok','Connected'); else setPill($('s-dht'),'bad',(last.temperature===null)===(last.humidity===null)?'Invalid Reading':last.temperature===null?'Temperature invalid':'Humidity invalid');
+    if(state.mqAvail) setPill($('s-mq'),'ok','Reading Available'); else setPill($('s-mq'),'bad','Unavailable');
+  }
+  $('ov-count').textContent=state.count;
+  renderEnvironment(); renderFirmware(); refreshCharts(); renderHistoryTable();
+}
+function renderHistoryTable(){
+  const body=$('hist-body'); body.replaceChildren();
+  state.history.slice(-TABLE_ROWS).reverse().forEach(r=>{
+    const tr=document.createElement('tr');
+    [fmtDateTime(r.ts), r.temperature, r.humidity, r.mq135_raw, r.rssi, r.status].forEach((v,i)=>{
+      const td=document.createElement('td');
+      td.textContent = (v===null||v===undefined||v==='') ? '—' : (i===1||i===2 ? Number(v).toFixed(1) : String(v));
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  });
+  $('hist-count').textContent=state.history.length+' records stored';
+}
+
+/* ---------- 10. CSV EXPORT / CLEAR ---------- */
+const FW_COLS=['temperature_raw','humidity_raw','temperature_baseline','humidity_baseline','temperature_deviation','humidity_deviation','baseline_ready','mq135_available','monitor_state','state_detail','preheat_remaining_s','mq135_ref_mean','mq135_ref_sd','mq135_tolerance','last_day','last_day_complete','last_day_mean','last_day_delta','consecutive_days','quality_change','storage_ok'];
+function exportCsv(){
+  if(!state.history.length){ alert('No data to export yet.'); return; }
+  const cols=['timestamp_iso','device_id','temperature','humidity','mq135_raw','rssi','status','dht22_valid',...FW_COLS];
+  const esc=v=>{ v=(v===null||v===undefined)?'':String(v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+  const rows=state.history.map(r=>[new Date(r.ts).toISOString(),r.device_id,r.temperature,r.humidity,r.mq135_raw,r.rssi,r.status,r.dht_valid,...FW_COLS.map(k=>r[k])].map(esc).join(','));
+  const blob=new Blob([cols.join(',')+'\n'+rows.join('\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='food_monitor_'+new Date().toISOString().replace(/[:.]/g,'-')+'.csv';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function clearHistory(){
+  if(!confirm('Clear all stored history and charts?')) return;
+  state.history=[]; state.gaps=[]; state.count=0; state.lastValid=null;
+  try{ localStorage.removeItem(LS_HISTORY); }catch(e){}
+  logEvent('info','History cleared by user.');
+  renderFirmware(); refreshCharts(); renderHistoryTable(); $('ov-count').textContent='0';
+}
+
+/* ---------- 11. UI WIRING ---------- */
+$('btn-csv').onclick=exportCsv;
+$('btn-clear').onclick=clearHistory;
+$('btn-save-cfg').onclick=()=>{
+  const s=state.settings;
+  s.timeout=Math.max(6,numOrNull($('cfg-timeout').value)??15);
+  s.dTemp=Math.max(0.1,numOrNull($('cfg-dtemp').value)??3);
+  s.dHum =Math.max(0.1,numOrNull($('cfg-dhum').value)??10);
+  s.dMq  =Math.max(1,numOrNull($('cfg-dmq').value)??25);
+  saveSettings(); logEvent('info','Detection settings updated.');
+};
+
+/* ---------- 12. MQTT CONNECTION ---------- */
+// Unique client ID per browser tab to avoid broker-side session collisions on the public broker
+const clientId='foodmon-web-'+Math.random().toString(16).slice(2,10)+'-'+Date.now().toString(36);
+$('ov-cid').textContent=clientId;
+
+const client=mqtt.connect(MQTT_URL,{
+  clientId,
+  clean:true,                // no persistent session needed for a viewer
+  reconnectPeriod:3000,      // automatic reconnection every 3 s
+  connectTimeout:10000,
+  keepalive:30,
+  protocolVersion:4          // MQTT 3.1.1, widely compatible with HiveMQ public broker
+  // no username/password: public broker
+});
+
+client.on('connect',()=>{
+  state.mqtt='connected'; logEvent('ok','Connected to HiveMQ broker.');
+  // (re)subscribe on every connect since clean session drops subscriptions
+  client.subscribe([TOPIC_TELEMETRY,TOPIC_STATUS],{qos:0},(err,granted)=>{
+    if(err) logEvent('bad','Subscription failed: '+err.message);
+    else logEvent('info','Subscribed to telemetry and status topics.');
+  });
+  renderAll();
+});
+client.on('reconnect',()=>{ state.mqtt='reconnecting'; renderMqttPill(); });
+client.on('close',()=>{
+  if(state.mqtt==='connected') logEvent('bad','MQTT connection lost. Reconnecting automatically…');
+  state.mqtt='offline'; renderMqttPill();
+});
+client.on('offline',()=>{ state.mqtt='offline'; renderMqttPill(); });
+client.on('error',err=>{ state.mqtt='error'; logEvent('bad','MQTT error: '+(err&&err.message?err.message:err)); renderMqttPill(); });
+client.on('message',(topic,payload)=>{
+  // In browsers MQTT.js supplies payload as Uint8Array. Calling
+  // payload.toString() would produce comma-separated byte values,
+  // not the original UTF-8 JSON. Decode it before parsing.
+  let messageText;
+  try {
+    messageText = (payload instanceof Uint8Array)
+      ? new TextDecoder('utf-8').decode(payload)
+      : String(payload);
+  } catch (err) {
+    logEvent('bad','Could not decode MQTT message: '+err.message);
+    return;
+  }
+
+  if(topic===TOPIC_TELEMETRY) handleTelemetry(messageText);
+  else if(topic===TOPIC_STATUS) handleStatus(messageText);
+});
+
+/* ---------- 13. STARTUP ---------- */
+loadSettings(); loadHistory();
+logEvent('info','Dashboard started. Waiting for MQTT data…');
+renderAll(); renderTick();
+setInterval(renderTick,1000);
+window.addEventListener('beforeunload',()=>{ try{ localStorage.setItem(LS_HISTORY,JSON.stringify(state.history)); }catch(e){} client.end(true); });
+</script>
+</body>
+</html>
